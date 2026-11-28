@@ -8,7 +8,6 @@ import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.view.Menu
-import android.view.MenuInflater
 import android.view.MenuItem
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,7 +21,6 @@ import androidx.preference.PreferenceManager
 import androidx.preference.forEach
 import androidx.viewpager2.adapter.FragmentStateAdapter
 import com.google.android.material.tabs.TabLayoutMediator
-import kittoku.osc.BuildConfig
 import kittoku.osc.R
 import kittoku.osc.databinding.ActivityMainBinding
 import kittoku.osc.extension.firstEditText
@@ -108,7 +106,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        title = "${getString(R.string.app_name)}: ${BuildConfig.VERSION_NAME}"
+        title = getString(R.string.app_name)
         val binding = ActivityMainBinding.inflate(layoutInflater)
         binding.root.fitsSystemWindows = true
         setContentView(binding.root)
@@ -131,6 +129,7 @@ class MainActivity : AppCompatActivity() {
             binding.pager.adapter = it
         }
 
+        binding.pager.isUserInputEnabled = false
 
         TabLayoutMediator(binding.tabBar, binding.pager) { tab, position ->
             tab.text = when (position) {
@@ -149,9 +148,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreateOptionsMenu(menu: Menu?): Boolean {
-        MenuInflater(this).inflate(R.menu.home_menu, menu)
-
-        return true
+        return false
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
