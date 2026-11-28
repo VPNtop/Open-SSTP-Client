@@ -10,15 +10,23 @@ import java.net.URL
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 
-data class AutoServer(val host: String, val port: Int, val pingMs: Int)
+data class AutoServer(
+    val host: String,
+    val port: Int,
+    val pingMs: Int,
+    val source: String = ""
+)
 
 object MalibServerFinder {
     const val USER = "vpn"
     const val PASS = "vpn"
 
+    const val SRC_SITE = "SITE"
+    const val SRC_CACHE = "CACHE"
+    const val SRC_SEED = "SEED"
+
     private val SITE_URLS = listOf("https://www.vpngate.net/en/", "https://gate.sabaat.ir/en")
 
-    // لیست اولیه‌ی داخل اپ، برای وقتی که سایت باز نمی‌شود و کش خالی است
     private val SEED_TEXT = """
 public-vpn-213.opengw.net:443
 public-vpn-221.opengw.net:443
@@ -107,12 +115,12 @@ vpn771740154.opengw.net:1317
         -1
     }
 
-    private fun pickBest(list: List<Pair<String, Int>>): AutoServer? {
+    private fun pickBest(list: List<Pair<String, Int>>, source: String): AutoServer? {
         if (list.isEmpty()) return null
         val pool = Executors.newFixedThreadPool(16)
         try {
             val futures = list.take(80).map { c ->
-                pool.submit(Callable { AutoServer(c.first, c.second, tcpPing(c.first, c.second)) })
+                pool.submit(Callable { AutoServer(c.first, c.second, tcpPing(c.first, c.second), source) })
             }
             return futures.map { it.get() }.filter { it.pingMs >= 0 }.minByOrNull { it.pingMs }
         } finally {
@@ -126,11 +134,11 @@ vpn771740154.opengw.net:1317
 
         if (fresh.isNotEmpty()) {
             if (ctx != null) saveCache(ctx, (fresh + old).distinct())
-            pickBest(fresh)?.let { return it }
+            pickBest(fresh, SRC_SITE)?.let { return it }
         }
 
-        val fallback = (old.take(50) + parseLines(SEED_TEXT)).distinct()
-        return pickBest(fallback)
+        pickBest(old.take(50), SRC_CACHE)?.let { return it }
+        return pickBest(parseLines(SEED_TEXT), SRC_SEED)
     }
 
     private fun runAsync(ctx: Context?, onResult: (AutoServer?) -> Unit) {
