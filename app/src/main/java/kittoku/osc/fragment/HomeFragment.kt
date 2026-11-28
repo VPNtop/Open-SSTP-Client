@@ -169,7 +169,7 @@ class HomeFragment : PreferenceFragmentCompat() {
         val key = OscPrefKey.SSL_PORT.name
         val editor = prefs.edit()
         if (prefs.all[key] is Int) editor.putInt(key, port) else editor.putString(key, port.toString())
-        editor.apply()ه
+        editor.apply()
     }
 
     private fun sourceLabel(source: String): String = when (source) {
