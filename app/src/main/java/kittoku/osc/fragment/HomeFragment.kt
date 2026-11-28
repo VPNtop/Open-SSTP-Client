@@ -2,9 +2,13 @@ package kittoku.osc.fragment
 
 import android.app.Activity
 import android.content.Intent
+import android.net.TrafficStats
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
 import android.view.View
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
@@ -20,10 +24,31 @@ import kittoku.osc.preference.toastInvalidSetting
 import kittoku.osc.service.ACTION_VPN_CONNECT
 import kittoku.osc.service.ACTION_VPN_DISCONNECT
 import kittoku.osc.service.SstpVpnService
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.Locale
 
 
 class HomeFragment : PreferenceFragmentCompat() {
     private var searchDone = false
+
+    // --- نمایش سرعت و پینگ ---
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private var statsPref: Preference? = null
+    private var lastRx = -1L
+    private var lastTx = -1L
+    private var tick = 0
+    private var running = false
+    @Volatile private var pinging = false
+    @Volatile private var lastPing = -1
+
+    private val statsRunnable = object : Runnable {
+        override fun run() {
+            if (!isAdded || !running) return
+            updateStats()
+            uiHandler.postDelayed(this, 1000)
+        }
+    }
 
     private val preparationLauncher = registerForActivityResult(StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
@@ -39,9 +64,97 @@ class HomeFragment : PreferenceFragmentCompat() {
         super.onViewCreated(view, savedInstanceState)
 
         attachConnectorListener()
+        addStatsPreference()
         autoFillBestServer()
     }
 
+    override fun onResume() {
+        super.onResume()
+        running = true
+        uiHandler.removeCallbacks(statsRunnable)
+        uiHandler.post(statsRunnable)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        running = false
+        uiHandler.removeCallbacks(statsRunnable)
+    }
+
+    private fun addStatsPreference() {
+        try {
+            val p = Preference(requireContext())
+            p.key = "MALIB_STATS"
+            p.title = "سرعت و پینگ"
+            p.summary = "—"
+            p.isSelectable = false
+            p.isIconSpaceReserved = false
+            p.order = Int.MAX_VALUE
+            preferenceScreen.addPreference(p)
+            statsPref = p
+        } catch (e: Exception) {
+            statsPref = null
+        }
+    }
+
+    private fun isSwitchOn(): Boolean = try {
+        preferenceManager.sharedPreferences?.getBoolean(OscPrefKey.HOME_CONNECTOR.name, false) ?: false
+    } catch (e: Exception) {
+        false
+    }
+
+    private fun formatSpeed(kbPerSec: Double): String =
+        if (kbPerSec >= 1024) String.format(Locale.US, "%.1f MB/s", kbPerSec / 1024)
+        else String.format(Locale.US, "%.0f KB/s", kbPerSec)
+
+    private fun measurePing() {
+        if (pinging) return
+        pinging = true
+        Thread {
+            lastPing = try {
+                val t = System.nanoTime()
+                Socket().use { it.connect(InetSocketAddress("1.1.1.1", 443), 2000) }
+                ((System.nanoTime() - t) / 1_000_000).toInt()
+            } catch (e: Exception) {
+                -1
+            }
+            pinging = false
+        }.start()
+    }
+
+    private fun updateStats() {
+        val pref = statsPref ?: return
+
+        if (!isSwitchOn()) {
+            pref.summary = "—"
+            lastRx = -1L
+            lastTx = -1L
+            lastPing = -1
+            tick = 0
+            return
+        }
+
+        val uid = Process.myUid()
+        val rx = TrafficStats.getUidRxBytes(uid)
+        val tx = TrafficStats.getUidTxBytes(uid)
+
+        var down = 0.0
+        var up = 0.0
+        if (lastRx >= 0 && lastTx >= 0 && rx >= 0 && tx >= 0) {
+            down = (rx - lastRx).coerceAtLeast(0) / 1024.0
+            up = (tx - lastTx).coerceAtLeast(0) / 1024.0
+        }
+        lastRx = rx
+        lastTx = tx
+
+        if (tick % 3 == 0) measurePing()
+        tick++
+
+        val pingText = if (lastPing >= 0) "$lastPing ms" else "—"
+        pref.summary = "↓ ${formatSpeed(down)}    ↑ ${formatSpeed(up)}    پینگ: $pingText"
+    }
+
+    // --- بقیه‌ی کد قبلی بدون تغییر ---
     private fun setText(key: OscPrefKey, value: String) {
         val pref = findPreference<EditTextPreference>(key.name)
         if (pref != null) {
