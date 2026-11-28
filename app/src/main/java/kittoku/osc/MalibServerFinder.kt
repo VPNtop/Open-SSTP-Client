@@ -1,5 +1,6 @@
 package kittoku.osc
 
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import java.net.HttpURLConnection
@@ -15,14 +16,41 @@ object MalibServerFinder {
     const val USER = "vpn"
     const val PASS = "vpn"
 
-    // اول لیست آماده‌ی گیت‌هاب (بدون نیاز به فیلترشکن دوم)
-    private val LIST_URLS = listOf(
-        "https://raw.githubusercontent.com/VPNtop/Open-SSTP-Client/main/servers.txt",
-        "https://cdn.jsdelivr.net/gh/VPNtop/Open-SSTP-Client@main/servers.txt"
-    )
-
-    // آخرین راه: خود سایت VPN Gate
     private val SITE_URLS = listOf("https://www.vpngate.net/en/", "https://gate.sabaat.ir/en")
+
+    // لیست اولیه‌ی داخل اپ، برای وقتی که سایت باز نمی‌شود و کش خالی است
+    private val SEED_TEXT = """
+public-vpn-213.opengw.net:443
+public-vpn-221.opengw.net:443
+public-vpn-68.opengw.net:443
+public-vpn-109.opengw.net:443
+public-vpn-131.opengw.net:443
+public-vpn-257.opengw.net:443
+public-vpn-158.opengw.net:443
+public-vpn-258.opengw.net:443
+public-vpn-198.opengw.net:443
+public-vpn-184.opengw.net:443
+public-vpn-76.opengw.net:443
+public-vpn-209.opengw.net:443
+public-vpn-183.opengw.net:443
+vpn501671840.opengw.net:1285
+vpn994870951.opengw.net:1856
+vpn187166463.opengw.net:1750
+vpn961954281.opengw.net:1890
+public-vpn-95.opengw.net:443
+vpn357871887.opengw.net:1938
+vpn259839631.opengw.net:1624
+vpn462090888.opengw.net:1721
+vpn431360022.opengw.net:995
+vpn876748329.opengw.net:1740
+vpn459629870.opengw.net:1289
+vpn692069292.opengw.net:1354
+public-vpn-43.opengw.net:443
+vpn854514241.opengw.net:995
+public-vpn-94.opengw.net:443
+public-vpn-45.opengw.net:443
+vpn771740154.opengw.net:1317
+"""
 
     private val SSTP_RE = Regex(
         """SSTP Hostname\s*:\s*(?:<[^>]*>|\s)*([A-Za-z0-9.\-]+)(?::(\d{2,5}))?""",
@@ -30,11 +58,12 @@ object MalibServerFinder {
     )
     private val HOST_RE = Regex("[A-Za-z0-9.\\-]+")
 
-    private fun parseList(text: String): List<Pair<String, Int>> =
-        text.lines().map { it.trim() }.filter { it.isNotEmpty() }.mapNotNull { line ->
-            val host = line.substringBefore(":")
-            val port = line.substringAfter(":", "443").toIntOrNull() ?: 443
-            if (host.matches(HOST_RE)) host to port else null
+    private fun parseLines(text: String): List<Pair<String, Int>> =
+        text.lines().mapNotNull { raw ->
+            val line = raw.trim()
+            val host = line.substringBefore(":").trim()
+            val port = line.substringAfter(":", "443").trim().toIntOrNull() ?: 443
+            if (host.isNotEmpty() && host.matches(HOST_RE)) host to port else null
         }.distinct()
 
     private fun parseHtml(html: String): List<Pair<String, Int>> =
@@ -45,23 +74,30 @@ object MalibServerFinder {
 
     private fun download(url: String): String {
         val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = 8000
-        c.readTimeout = 15000
+        c.connectTimeout = 6000
+        c.readTimeout = 12000
         c.setRequestProperty("User-Agent", "Mozilla/5.0")
         return c.inputStream.bufferedReader().use { it.readText() }
     }
 
-    private fun loadCandidates(): List<Pair<String, Int>> {
-        for (u in LIST_URLS) {
-            val l = try { parseList(download(u)) } catch (e: Exception) { emptyList() }
-            if (l.isNotEmpty()) return l
-        }
+    private fun fetchFresh(): List<Pair<String, Int>> {
         for (u in SITE_URLS) {
             val l = try { parseHtml(download(u)) } catch (e: Exception) { emptyList() }
             if (l.isNotEmpty()) return l
         }
         return emptyList()
     }
+
+    private fun prefs(ctx: Context) =
+        ctx.getSharedPreferences("malib_servers", Context.MODE_PRIVATE)
+
+    private fun saveCache(ctx: Context, list: List<Pair<String, Int>>) {
+        val text = list.take(150).joinToString("\n") { "${it.first}:${it.second}" }
+        prefs(ctx).edit().putString("list", text).apply()
+    }
+
+    private fun loadCache(ctx: Context): List<Pair<String, Int>> =
+        parseLines(prefs(ctx).getString("list", "").orEmpty())
 
     private fun tcpPing(host: String, port: Int): Int = try {
         val t = System.nanoTime()
@@ -71,13 +107,11 @@ object MalibServerFinder {
         -1
     }
 
-    fun findBest(): AutoServer? {
-        val candidates = loadCandidates()
-        if (candidates.isEmpty()) return null
-
+    private fun pickBest(list: List<Pair<String, Int>>): AutoServer? {
+        if (list.isEmpty()) return null
         val pool = Executors.newFixedThreadPool(16)
         try {
-            val futures = candidates.take(60).map { c ->
+            val futures = list.take(80).map { c ->
                 pool.submit(Callable { AutoServer(c.first, c.second, tcpPing(c.first, c.second)) })
             }
             return futures.map { it.get() }.filter { it.pingMs >= 0 }.minByOrNull { it.pingMs }
@@ -86,10 +120,28 @@ object MalibServerFinder {
         }
     }
 
-    fun findBestAsync(onResult: (AutoServer?) -> Unit) {
+    private fun findBest(ctx: Context?): AutoServer? {
+        val old = if (ctx != null) loadCache(ctx) else emptyList()
+        val fresh = fetchFresh()
+
+        if (fresh.isNotEmpty()) {
+            if (ctx != null) saveCache(ctx, (fresh + old).distinct())
+            pickBest(fresh)?.let { return it }
+        }
+
+        val fallback = (old.take(50) + parseLines(SEED_TEXT)).distinct()
+        return pickBest(fallback)
+    }
+
+    private fun runAsync(ctx: Context?, onResult: (AutoServer?) -> Unit) {
         Thread {
-            val result = try { findBest() } catch (e: Exception) { null }
+            val result = try { findBest(ctx) } catch (e: Exception) { null }
             Handler(Looper.getMainLooper()).post { onResult(result) }
         }.start()
     }
+
+    fun findBestAsync(ctx: Context, onResult: (AutoServer?) -> Unit) =
+        runAsync(ctx.applicationContext, onResult)
+
+    fun findBestAsync(onResult: (AutoServer?) -> Unit) = runAsync(null, onResult)
 }
