@@ -59,11 +59,18 @@ class HomeFragment : PreferenceFragmentCompat() {
         editor.apply()
     }
 
+    private fun sourceLabel(source: String): String = when (source) {
+        MalibServerFinder.SRC_SITE -> "از سایت (لیست تازه)"
+        MalibServerFinder.SRC_CACHE -> "از حافظه‌ی گوشی"
+        MalibServerFinder.SRC_SEED -> "از لیست اولیه‌ی اپ"
+        else -> ""
+    }
+
     private fun autoFillBestServer() {
         searchDone = false
         Toast.makeText(requireContext(), "در حال یافتن بهترین سرور…", Toast.LENGTH_SHORT).show()
 
-        MalibServerFinder.findBestAsync { server ->
+        MalibServerFinder.findBestAsync(requireContext()) { server ->
             if (!isAdded) return@findBestAsync
             searchDone = true
 
@@ -74,7 +81,11 @@ class HomeFragment : PreferenceFragmentCompat() {
                 setText(OscPrefKey.HOME_USERNAME, MalibServerFinder.USER)
                 setText(OscPrefKey.HOME_PASSWORD, MalibServerFinder.PASS)
                 setPort(server.port)
-                Toast.makeText(requireContext(), "آماده: ${server.host} (${server.pingMs} ms)", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    requireContext(),
+                    "آماده: ${server.host} (${server.pingMs} ms)\n${sourceLabel(server.source)}",
+                    Toast.LENGTH_LONG
+                ).show()
             }
         }
     }
