@@ -32,7 +32,6 @@ import java.util.Locale
 class HomeFragment : PreferenceFragmentCompat() {
     private var searchDone = false
 
-    // --- نمایش سرعت و پینگ ---
     private val uiHandler = Handler(Looper.getMainLooper())
     private var statsPref: Preference? = null
     private var lastRx = -1L
@@ -85,8 +84,8 @@ class HomeFragment : PreferenceFragmentCompat() {
         try {
             val p = Preference(requireContext())
             p.key = "MALIB_STATS"
-            p.title = "سرعت و پینگ"
-            p.summary = "—"
+            p.title = "Speed & Ping"
+            p.summary = "-"
             p.isSelectable = false
             p.isIconSpaceReserved = false
             p.order = Int.MAX_VALUE
@@ -126,7 +125,7 @@ class HomeFragment : PreferenceFragmentCompat() {
         val pref = statsPref ?: return
 
         if (!isSwitchOn()) {
-            pref.summary = "—"
+            pref.summary = "-"
             lastRx = -1L
             lastTx = -1L
             lastPing = -1
@@ -150,11 +149,10 @@ class HomeFragment : PreferenceFragmentCompat() {
         if (tick % 3 == 0) measurePing()
         tick++
 
-        val pingText = if (lastPing >= 0) "$lastPing ms" else "—"
-        pref.summary = "↓ ${formatSpeed(down)}    ↑ ${formatSpeed(up)}    پینگ: $pingText"
+        val pingText = if (lastPing >= 0) "$lastPing ms" else "-"
+        pref.summary = "Down ${formatSpeed(down)}    Up ${formatSpeed(up)}    Ping: $pingText"
     }
 
-    // --- بقیه‌ی کد قبلی بدون تغییر ---
     private fun setText(key: OscPrefKey, value: String) {
         val pref = findPreference<EditTextPreference>(key.name)
         if (pref != null) {
@@ -172,31 +170,45 @@ class HomeFragment : PreferenceFragmentCompat() {
         editor.apply()
     }
 
+    // Use a fixed public DNS server instead of the one given by the VPN server
+    private fun setCustomDns(address: String) {
+        val prefs = preferenceManager.sharedPreferences!!
+        prefs.edit()
+            .putBoolean(OscPrefKey.DNS_DO_USE_CUSTOM_SERVER.name, true)
+            .putString(OscPrefKey.DNS_CUSTOM_ADDRESS.name, address)
+            .apply()
+    }
+
     private fun sourceLabel(source: String): String = when (source) {
-        MalibServerFinder.SRC_SITE -> "از سایت (لیست تازه)"
-        MalibServerFinder.SRC_CACHE -> "از حافظه‌ی گوشی"
-        MalibServerFinder.SRC_SEED -> "از لیست اولیه‌ی اپ"
+        MalibServerFinder.SRC_SITE -> "Source: website (fresh list)"
+        MalibServerFinder.SRC_CACHE -> "Source: saved list"
+        MalibServerFinder.SRC_SEED -> "Source: built-in list"
         else -> ""
     }
 
     private fun autoFillBestServer() {
         searchDone = false
-        Toast.makeText(requireContext(), "در حال یافتن بهترین سرور…", Toast.LENGTH_SHORT).show()
+        Toast.makeText(requireContext(), "Finding the best server...", Toast.LENGTH_SHORT).show()
 
         MalibServerFinder.findBestAsync(requireContext()) { server ->
             if (!isAdded) return@findBestAsync
             searchDone = true
 
             if (server == null) {
-                Toast.makeText(requireContext(), "سرور جدید پیدا نشد؛ از تنظیمات قبلی استفاده می‌شود", Toast.LENGTH_LONG).show()
+                Toast.makeText(
+                    requireContext(),
+                    "No server found. On first run, turn on another VPN once and reopen the app.",
+                    Toast.LENGTH_LONG
+                ).show()
             } else {
                 setText(OscPrefKey.HOME_HOSTNAME, server.host)
                 setText(OscPrefKey.HOME_USERNAME, MalibServerFinder.USER)
                 setText(OscPrefKey.HOME_PASSWORD, MalibServerFinder.PASS)
                 setPort(server.port)
+                setCustomDns("1.1.1.1")
                 Toast.makeText(
                     requireContext(),
-                    "آماده: ${server.host} (${server.pingMs} ms)\n${sourceLabel(server.source)}",
+                    "Ready: ${server.host} (${server.pingMs} ms)\n${sourceLabel(server.source)}",
                     Toast.LENGTH_LONG
                 ).show()
             }
@@ -218,7 +230,7 @@ class HomeFragment : PreferenceFragmentCompat() {
             it.onPreferenceChangeListener = Preference.OnPreferenceChangeListener { _, newState ->
                 if (newState == true) {
                     if (!searchDone) {
-                        Toast.makeText(requireContext(), "چند ثانیه صبر کنید؛ سرور هنوز پیدا نشده", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(requireContext(), "Please wait, still looking for a server", Toast.LENGTH_SHORT).show()
                         return@OnPreferenceChangeListener false
                     }
 
